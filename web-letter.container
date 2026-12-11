@@ -1,0 +1,23 @@
+[Unit]
+Description=%p application
+After=network-online.target
+
+[Container]
+Image=ghcr.io/hm-service/%N:latest
+ContainerName=%N
+LogDriver=journald
+NoNewPrivileges=true
+ReadOnly=true
+DropCapability=ALL
+Memory=256M
+EnvironmentFile=%h/.env.%N
+Volume=%N-data:/data
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

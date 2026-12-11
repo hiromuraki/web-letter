@@ -1,0 +1,14 @@
+{
+    "error.internal": "服务器内部错误",
+    "error.method-not-allowed": "请求方法不正确",
+    "error.not-found": "请求的资源不存在",
+    "error.too-many-requests": "请求过多，请稍后再试",
+    "error.unauthorized": "请先通过口令校验",
+    "error.unavailable": "服务暂时不可用",
+    "error.request-invalid": "请求数据格式有误",
+    "error.request-too-large": "请求体过大",
+    "auth.passcode-invalid": "口令无效哦",
+    "letter.unavailable": "当前没有信件哦",
+    "files.signature-invalid": "链接签名无效",
+    "files.url-expired": "链接已过期"
+}

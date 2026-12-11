@@ -1,0 +1,16 @@
+{
+    "app.title": "LETTER",
+    "paper.pull-hint": "向上拉动",
+    "paper.title-fallback": "DECRYPTED_LOG",
+    "paper.avatar-alt": "头像",
+    "paper.signature-prefix": "—— ",
+    "machine.placeholder": "点击输入口令",
+    "machine.submit": "接收",
+    "machine.reset": "重置",
+    "machine.lcd.signal": "信号传输",
+    "machine.error.passcode": "口令无效哦",
+    "machine.error.timeout": "传输超时",
+    "machine.error.network": "传输发生错误",
+    "machine.error.no-letter": "没有信件",
+    "machine.error.busy": "稍后再试"
+}

@@ -1,0 +1,56 @@
+:root {
+  --bg-color: #cfc8bf;
+  --bg-warm: #e3ddd4;
+  --machine-body: #e8e2d9;
+  --machine-body-deep: #c9c1b6;
+  --accent-red: #7d150f;
+  --accent-red-light: #b04235;
+  --lcd-bg: #aab28c;
+  --lcd-bg-deep: #7f8766;
+  --lcd-text: #28311f;
+  --paper-color: #fffaf0;
+  --paper-shadow: rgba(77, 59, 41, 0.16);
+  --gold: #c5a059;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* 原布局把机器与信纸这两个绝对定位元素当 flex 项居中；Vue 挂在 #app 下之后，
+   这层居中要落在 #app 上，否则它们的静态位置会跑到视口左缘。 */
+#app {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.speaker {
+  display: none;
+}
+
+body {
+  background-color: var(--bg-color);
+  background-image:
+    radial-gradient(
+      circle at 20% 20%,
+      rgba(255, 255, 255, 0.55),
+      transparent 26%
+    ),
+    radial-gradient(
+      circle at 80% 10%,
+      rgba(255, 244, 220, 0.4),
+      transparent 24%
+    ),
+    linear-gradient(180deg, var(--bg-warm), var(--bg-color) 60%, #bcb3a8);
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}

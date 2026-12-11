@@ -1,177 +1,309 @@
 package main
 
 import (
-	"embed"
-	"encoding/json"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
 	"io"
-	"io/fs"
-	"log"
+	"log/slog"
+	"net"
 	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
+	"os/signal"
+	"regexp"
+	"strconv"
+	"syscall"
 	"time"
-	"web-letter-go/core"
+
+	"web-letter/api"
+	"web-letter/app"
+	"web-letter/core"
+	"web-letter/httpx"
 )
 
-// 义与前端交互的数据结构
-type UnlockRequest struct {
-	PassCode string `json:"passCode"`
-}
+// version 是构建时注入的版本号（-ldflags "-X main.version=..."），启动日志里的一条。
+// 发版格式 vYYYY.MM.DD-x（x 是当日第 x 次发版，从 1 起）；本地直接构建时保持 dev。
+var version = "dev"
 
-// 异常的 JSON 格式 {"detail": "..."}
-type ErrorResponse struct {
-	Detail string `json:"detail"`
-}
+// 退出码：0 正常停机；1 启动或运行失败；254 停机超时被强关。
+// 本应用不持有数据库与文件句柄，255 这条路径不存在。
+const (
+	exitFailure        = 1
+	exitForcedShutdown = 254
 
-// 封装一个快捷返回错误 JSON 的小助手
-func writeJSONError(w http.ResponseWriter, statusCode int, detail string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(statusCode)
-	json.NewEncoder(w).Encode(ErrorResponse{Detail: detail})
-}
-
-func normalizeAssetURL(assetPath string) string {
-	trimmed := strings.TrimSpace(assetPath)
-	if trimmed == "" {
-		return ""
-	}
-
-	lowerValue := strings.ToLower(trimmed)
-	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(lowerValue, "http://") || strings.HasPrefix(lowerValue, "https://") || strings.HasPrefix(lowerValue, "data:") {
-		return trimmed
-	}
-
-	return "/files/" + strings.TrimLeft(trimmed, "/")
-}
-
-type Config struct {
-	LetterFile string
-	FilesDir   string
-	Port       string
-}
-
-var config Config
-
-func loadConfig() Config {
-	config := Config{
-		LetterFile: os.Getenv("LETTER_FILE"),
-		FilesDir:   os.Getenv("FILES_DIR"),
-		Port:       os.Getenv("PORT"),
-	}
-
-	if config.LetterFile == "" {
-		config.LetterFile = "/data/letter"
-	}
-	if config.FilesDir == "" {
-		config.FilesDir = "/data/files"
-	}
-	if config.Port == "" {
-		config.Port = "8000"
-	}
-
-	log.Printf("配置加载完成")
-
-	return config
-}
-
-//go:embed static/*
-var staticEmbed embed.FS
-
-func registerStaticFilesRoute() {
-	staticFiles, err := fs.Sub(staticEmbed, "static")
-	if err != nil {
-		log.Fatalf("加载嵌入式静态文件失败: %v", err)
-	}
-	http.Handle("/", http.FileServer(http.FS(staticFiles)))
-}
-
-func registerLetterApiRoute() {
-	letterCache := &core.LetterCache{FilePath: config.LetterFile}
-	letterCache.LoadFromDisk()
-
-	// 后台检视信件文件的变化，每 5 秒钟检查一次
-	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		for range ticker.C {
-			letterCache.LoadFromDisk()
-		}
-	}()
-
-	http.HandleFunc("/api/letter", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			writeJSONError(w, http.StatusMethodNotAllowed, "请求方法错误")
-			return
-		}
-
-		// 读取请求体内容用于日志
-		var req UnlockRequest
-		var bodyCopy strings.Builder
-		tee := io.TeeReader(r.Body, &bodyCopy)
-		if err := json.NewDecoder(tee).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "请求数据格式有误")
-			return
-		}
-
-		// 简单打印访问记录
-		log.Printf("[访问记录] %s %s 请求体: %s", time.Now().Format("2006-01-02 15:04:05"), r.RemoteAddr, bodyCopy.String())
-
-		// 获取信件内容 (如果文件不存在或加载失败，这里 cache.Get() 可能返回 nil)
-		letter := letterCache.Get()
-		if letter == nil {
-			writeJSONError(w, http.StatusInternalServerError, "当前没有信件哦")
-			return
-		}
-
-		// 校验密码
-		if strings.TrimSpace(req.PassCode) != letter.PassCode {
-			writeJSONError(w, http.StatusBadRequest, "口令无效哦")
-			return
-		}
-
-		responseLetter := *letter
-		responseLetter.Avatar = normalizeAssetURL(responseLetter.Avatar)
-		responseLetter.Music = normalizeAssetURL(responseLetter.Music)
-
-		// 校验通过，返回 200 OK 和信件 JSON
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(responseLetter)
-	})
-}
-
-func registerFileServerRoute() {
-	cleanFilesDir := filepath.Clean(strings.TrimSpace(config.FilesDir))
-	if cleanFilesDir == "" || cleanFilesDir == "." {
-		log.Printf("未启用 /files 路由: FILES_DIR 未配置")
-		return
-	}
-
-	if info, err := os.Stat(cleanFilesDir); err != nil {
-		log.Printf("/files 路由已注册，但目录暂不可用 (%s): %v", cleanFilesDir, err)
-	} else if !info.IsDir() {
-		log.Printf("未启用 /files 路由: FILES_DIR 不是目录 (%s)", cleanFilesDir)
-		return
-	}
-
-	fileServer := http.StripPrefix("/files/", http.FileServer(http.Dir(cleanFilesDir)))
-	http.Handle("/files/", fileServer)
-	http.HandleFunc("/files", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/files/", http.StatusPermanentRedirect)
-	})
-
-	log.Printf("文件服务已启用: /files/** -> %s", cleanFilesDir)
-}
+	shutdownTimeout      = 5 * time.Second
+	sessionTTL           = 30 * 24 * time.Hour
+	urlSignatureTTL      = time.Hour
+	letterReloadInterval = 5 * time.Second
+	authFloor            = 1 * time.Second
+)
 
 func main() {
-	config = loadConfig()
+	os.Exit(run())
+}
 
-	registerStaticFilesRoute()
-	registerLetterApiRoute()
-	registerFileServerRoute()
+func run() int {
+	// 时区校验赶在第一条日志之前：名字写错时日志会先落成 UTC。
+	if err := checkTimezone(); err != nil {
+		fmt.Fprintln(os.Stderr, "startup failed:", err)
 
-	log.Printf("🚀 服务器已启动 (Port=%s)", config.Port)
-	err := http.ListenAndServe(":"+config.Port, nil)
-	if err != nil {
-		log.Fatalf("❌ 服务器异常退出: %v", err)
+		return exitFailure
 	}
+
+	logger := newLogger(os.Stdout)
+
+	if err := serve(logger); err != nil {
+		logger.Error("server stopped with error", "error", err)
+
+		return exitFailure
+	}
+
+	return 0
+}
+
+// newLogger 把结构化 JSON 写到 stdout，交给容器运行时收集。
+func newLogger(output io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			if attr.Key == slog.TimeKey {
+				attr.Key = "timestamp"
+			}
+
+			return attr
+		},
+	}))
+}
+
+func serve(logger *slog.Logger) error {
+	assets, err := distFS()
+	if err != nil {
+		return err
+	}
+
+	dataDir := env("DATA_DIR", "/data")
+
+	sessionKey, err := secretKey("SESSION_SIGNING_KEY", 32)
+	if err != nil {
+		return err
+	}
+
+	urlKey, err := secretKey("URL_SIGNATURE_KEY", 32)
+	if err != nil {
+		return err
+	}
+
+	trustedProxies, err := httpx.TrustedProxies(env("TRUSTED_PROXIES", "127.0.0.1/32,::1/128"))
+	if err != nil {
+		return err
+	}
+
+	maxAuth, err := intInRange("MAX_AUTH_CONCURRENCY", 32, 1, 4096)
+	if err != nil {
+		return err
+	}
+
+	maxAPI, err := intInRange("MAX_API_CONCURRENCY", 128, 1, 4096)
+	if err != nil {
+		return err
+	}
+
+	maxStatic, err := intInRange("MAX_STATIC_CONCURRENCY", 64, 1, 4096)
+	if err != nil {
+		return err
+	}
+
+	readyToken, err := readyzToken()
+	if err != nil {
+		return err
+	}
+
+	address, err := listenAddress()
+	if err != nil {
+		return err
+	}
+
+	sessionSigner := core.NewSessionSigner(sessionKey, sessionTTL)
+
+	application, err := app.New(app.Config{
+		DataDir:        dataDir,
+		Assets:         assets,
+		URLSigner:      core.NewURLSigner(urlKey, urlSignatureTTL),
+		SessionBinding: sessionSigner.Binding,
+		Logger:         logger,
+		ReloadInterval: letterReloadInterval,
+	})
+	if err != nil {
+		return err
+	}
+	defer application.Close()
+
+	handler, err := api.NewRouter(api.Options{
+		App:                  application,
+		Assets:               assets,
+		TrustedProxies:       trustedProxies,
+		ReadyToken:           readyToken,
+		SessionSigner:        sessionSigner,
+		AuthFloor:            authFloor,
+		MaxAuthConcurrency:   maxAuth,
+		MaxAPIConcurrency:    maxAPI,
+		MaxStaticConcurrency: maxStatic,
+		Logger:               logger,
+	})
+	if err != nil {
+		return err
+	}
+
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	logger.Info("server started",
+		"addr", listener.Addr().String(),
+		"data_dir", dataDir,
+		"start_at", time.Now().Format(time.RFC3339),
+		"version", version,
+	)
+
+	// 只取第一个停止信号：之后再来的 SIGINT/SIGTERM 留在 channel 里丢掉，
+	// 免得第二次信号打断正在进行的优雅停机。
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(signals)
+
+	failed := make(chan error, 1)
+	go func() {
+		failed <- server.Serve(listener)
+	}()
+
+	select {
+	case err := <-failed:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+
+		return err
+	case received := <-signals:
+		logger.Info("shutdown signal received", "signal", received.String())
+
+		shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+
+		if err := server.Shutdown(shutdown); err != nil {
+			// 期限内没停干净：强关并立刻退出，由 254 表明是异常停机。
+			_ = server.Close()
+			logger.Error("shutdown timed out", "signal", received.String(), "error", err)
+
+			os.Exit(exitForcedShutdown)
+		}
+
+		logger.Info("server shutdown",
+			"signal", received.String(),
+			"stop_at", time.Now().Format(time.RFC3339),
+		)
+
+		return nil
+	}
+}
+
+// checkTimezone 校验 TZ：没设就沿用运行环境的时区；设了就必须是 Go 认得的地名。
+func checkTimezone() error {
+	name := os.Getenv("TZ")
+	if name == "" {
+		return nil
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return fmt.Errorf("TZ is not a valid time zone name %q: %w", name, err)
+	}
+
+	return nil
+}
+
+func listenAddress() (string, error) {
+	host := env("HOST", "0.0.0.0")
+	if net.ParseIP(host) == nil {
+		return "", fmt.Errorf("env HOST must be an ip address, got %q", host)
+	}
+
+	port, err := intInRange("PORT", 8080, 1, 65535)
+	if err != nil {
+		return "", err
+	}
+
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+var (
+	secretPattern      = regexp.MustCompile(`^[A-Za-z0-9_]{32,64}$`)
+	readyzTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_]{16,64}$`)
+)
+
+// secretKey 读一段 32–64 位的密钥；没配就临时生成一份，读完立刻从进程环境里抹掉。
+func secretKey(name string, size int) ([]byte, error) {
+	raw := os.Getenv(name)
+	os.Unsetenv(name)
+
+	if raw == "" {
+		key := make([]byte, size)
+		if _, err := rand.Read(key); err != nil {
+			return nil, fmt.Errorf("generate %s: %w", name, err)
+		}
+
+		return key, nil
+	}
+	if !secretPattern.MatchString(raw) {
+		return nil, errors.New("env " + name + " must be 32-64 characters of letters, digits or underscore")
+	}
+
+	return []byte(raw), nil
+}
+
+// readyzToken 为空表示 /readyz 不设门槛；设了就必须是 16–64 位的字母、数字或下划线。
+func readyzToken() (string, error) {
+	token := os.Getenv("READYZ_TOKEN")
+	os.Unsetenv("READYZ_TOKEN")
+
+	if token == "" {
+		return "", nil
+	}
+	if !readyzTokenPattern.MatchString(token) {
+		return "", errors.New("env READYZ_TOKEN must be 16-64 characters of letters, digits or underscore")
+	}
+
+	return token, nil
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+
+	return fallback
+}
+
+// intInRange 用于启动时必须合法的数字配置：解析不了或越界都当场拒绝启动。
+func intInRange(key string, fallback, min, max int) (int, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback, nil
+	}
+
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, errors.New("env " + key + " must be an integer, got " + strconv.Quote(raw))
+	}
+	if value < min || value > max {
+		return 0, fmt.Errorf("env %s must be within [%d, %d], got %d", key, min, max, value)
+	}
+
+	return value, nil
 }

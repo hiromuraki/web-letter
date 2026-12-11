@@ -1,0 +1,14 @@
+{
+    "error.internal": "Internal server error",
+    "error.method-not-allowed": "Method not allowed",
+    "error.not-found": "Not found",
+    "error.too-many-requests": "Too many requests, please retry later",
+    "error.unauthorized": "Passcode required",
+    "error.unavailable": "Service unavailable",
+    "error.request-invalid": "Malformed request",
+    "error.request-too-large": "Request body too large",
+    "auth.passcode-invalid": "Invalid passcode",
+    "letter.unavailable": "No letter available",
+    "files.signature-invalid": "Invalid link signature",
+    "files.url-expired": "Link expired"
+}

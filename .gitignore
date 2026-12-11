@@ -1,35 +1,18 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+# Convention: local and temporary directories always start with `.`; except .github/ and .vscode/ (real source), they are not committed
+.*
+!.github/
+!.vscode/
+!.gitignore
+!.gitattributes
+!.dockerignore
+!frontend/.prettierignore
 
-# Test binary, built with `go test -c`
-*.test
+# Frontend dependencies and build output (produced by pnpm build, then embedded into the binary by go:embed)
+/frontend/node_modules/
+/frontend/dist/
 
-# Code coverage profiles and other test artifacts
-*.out
-coverage.*
-*.coverprofile
-profile.cov
-
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
-go.work
-go.work.sum
-
-# env file
-.env
-
-# Editor/IDE
-# .idea/
-# .vscode/
-
+# Cross-compiled artifacts (the release workflow also produces into dist/)
 /dist/
+
+# Local fixture for manual runs (letter + files/), never committed
 /sample-data/

@@ -1,0 +1,79 @@
+name: CI
+
+on:
+    # Daily pushes run tests only, not the image build; the image is built together with a release (see release.yml).
+    push:
+        branches:
+            - main
+        paths-ignore:
+            - "AGENTS.md"
+            - "DESIGN.md"
+            - "web-letter.container"
+            - "LICENSE"
+            - "README.md"
+            - "docs/**"
+            - "code-reviews/**"
+            - ".gitignore"
+    workflow_call:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    test-go:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Set up Go
+              uses: actions/setup-go@v7
+              with:
+                  go-version-file: go.mod
+                  cache: true
+
+            # go:embed needs embeddable files under frontend/dist at compile time
+            - name: Stub frontend/dist
+              run: mkdir -p frontend/dist && touch frontend/dist/STUB
+
+            - name: gofmt
+              run: test -z "$(gofmt -l .)"
+
+            - name: go vet
+              run: go vet ./...
+
+            - name: go test
+              run: go test ./... -count=1
+
+    test-frontend:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+              with:
+                  version: 12.28.0
+
+            - name: Set up Node
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 26.15.0
+                  cache: pnpm
+                  cache-dependency-path: frontend/pnpm-lock.yaml
+
+            - name: Install
+              run: cd frontend && pnpm install --frozen-lockfile
+
+            - name: Type check
+              run: cd frontend && pnpm typecheck
+
+            - name: Lint
+              run: cd frontend && pnpm lint
+
+            - name: Format check
+              run: cd frontend && pnpm format:check

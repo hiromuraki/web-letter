@@ -1,0 +1,16 @@
+{
+    "app.title": "LETTER",
+    "paper.pull-hint": "Pull up",
+    "paper.title-fallback": "DECRYPTED_LOG",
+    "paper.avatar-alt": "Avatar",
+    "paper.signature-prefix": "— ",
+    "machine.placeholder": "Enter passcode",
+    "machine.submit": "Receive",
+    "machine.reset": "Reset",
+    "machine.lcd.signal": "RECEIVING",
+    "machine.error.passcode": "Wrong code",
+    "machine.error.timeout": "Timed out",
+    "machine.error.network": "Transfer error",
+    "machine.error.no-letter": "No letter",
+    "machine.error.busy": "Busy, retry"
+}
